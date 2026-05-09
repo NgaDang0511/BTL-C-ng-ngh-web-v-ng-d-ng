@@ -41,10 +41,7 @@ const path = require('path');
  *     responses:
  *       201:
  *         description: Tạo đơn hàng thành công
- */
-
-/**
- * @swagger
+ *
  * /orders/export/excel:
  *   get:
  *     summary: Xuất danh sách đơn hàng ra Excel
@@ -52,6 +49,7 @@ const path = require('path');
  *     responses:
  *       200:
  *         description: File Excel đơn hàng
+ *
  * /orders/{id}/invoice:
  *   get:
  *     summary: Xuất hóa đơn PDF
@@ -65,10 +63,7 @@ const path = require('path');
  *     responses:
  *       200:
  *         description: File PDF hóa đơn
- */
-
-/**
- * @swagger
+ *
  * /orders/{id}:
  *   get:
  *     summary: Lấy chi tiết đơn hàng
@@ -94,6 +89,7 @@ const path = require('path');
  *     responses:
  *       200:
  *         description: Xóa đơn hàng thành công
+ *
  * /orders/{id}/status:
  *   patch:
  *     summary: Cập nhật trạng thái đơn hàng
@@ -116,6 +112,7 @@ const path = require('path');
  *     responses:
  *       200:
  *         description: Cập nhật trạng thái thành công
+ *
  * /orders/{id}/payment:
  *   patch:
  *     summary: Cập nhật trạng thái thanh toán
@@ -171,8 +168,8 @@ router.get('/:id/invoice', authenticate, async (req, res) => {
   }
 });
 
-router.get('/', authenticate, ctrl.getOrders);
-router.get('/:id', authenticate, ctrl.getOrderById);
+router.get('/', authenticate, authorize('admin', 'manager', 'user'), ctrl.getOrders);
+router.get('/:id', authenticate, authorize('admin', 'manager', 'user'), ctrl.getOrderById);
 router.post('/', authenticate,
   [
     body('items').isArray({ min: 1 }).withMessage('Items must be a non-empty array'),

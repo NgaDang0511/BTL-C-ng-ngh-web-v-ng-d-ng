@@ -31,10 +31,7 @@ const ctrl = require('../controllers/userController');
  *     responses:
  *       201:
  *         description: Tạo người dùng thành công
- */
-
-/**
- * @swagger
+ *
  * /users/{id}:
  *   get:
  *     summary: Lấy chi tiết người dùng
@@ -72,6 +69,7 @@ const ctrl = require('../controllers/userController');
  *     responses:
  *       200:
  *         description: Xóa thành công
+ *
  * /users/{id}/reset-password:
  *   post:
  *     summary: Admin đặt lại mật khẩu người dùng
@@ -85,6 +83,7 @@ const ctrl = require('../controllers/userController');
  *     responses:
  *       200:
  *         description: Đặt lại mật khẩu thành công
+ *
  * /users/{id}/toggle-lock:
  *   patch:
  *     summary: Khóa hoặc mở khóa người dùng

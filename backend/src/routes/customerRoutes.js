@@ -34,10 +34,7 @@ const path = require('path');
  *     responses:
  *       201:
  *         description: Tạo khách hàng thành công
- */
-
-/**
- * @swagger
+ *
  * /customers/export/excel:
  *   get:
  *     summary: Xuất danh sách khách hàng ra Excel
@@ -45,6 +42,7 @@ const path = require('path');
  *     responses:
  *       200:
  *         description: File Excel khách hàng
+ *
  * /customers/{id}:
  *   get:
  *     summary: Lấy chi tiết khách hàng
@@ -82,6 +80,7 @@ const path = require('path');
  *     responses:
  *       200:
  *         description: Xóa thành công
+ *
  * /customers/{id}/orders:
  *   get:
  *     summary: Lấy danh sách đơn hàng của khách hàng
@@ -111,9 +110,9 @@ router.get('/export/excel', authenticate, authorize('admin', 'manager'), async (
   }
 });
 
-router.get('/', authenticate, authorize('admin', 'manager'), ctrl.getCustomers);
-router.get('/:id', authenticate, authorize('admin', 'manager'), ctrl.getCustomerById);
-router.get('/:id/orders', authenticate, authorize('admin', 'manager'), ctrl.getCustomerOrders);
+router.get('/', authenticate, authorize('admin', 'manager', 'user'), ctrl.getCustomers);
+router.get('/:id', authenticate, authorize('admin', 'manager', 'user'), ctrl.getCustomerById);
+router.get('/:id/orders', authenticate, authorize('admin', 'manager', 'user'), ctrl.getCustomerOrders);
 router.post('/', authenticate, authorize('admin', 'manager'),
   [body('full_name').trim().notEmpty(), body('phone').trim().notEmpty()],
   validate, ctrl.createCustomer

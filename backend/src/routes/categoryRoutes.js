@@ -31,10 +31,7 @@ const ctrl = require('../controllers/categoryController');
  *     responses:
  *       201:
  *         description: Tạo danh mục thành công
- */
-
-/**
- * @swagger
+ *
  * /categories/{id}:
  *   get:
  *     summary: Lấy chi tiết danh mục
@@ -74,7 +71,6 @@ const ctrl = require('../controllers/categoryController');
  *       200:
  *         description: Xóa thành công
  */
-
 router.get('/', ctrl.getCategories);
 router.get('/:id', ctrl.getCategoryById);
 router.post('/', authenticate, authorize('admin', 'manager'),

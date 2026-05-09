@@ -97,12 +97,17 @@ const createProduct = async (req, res) => {
     .query('SELECT id FROM products WHERE slug = @slug AND deleted_at IS NULL');
   if (slugCheck.recordset.length) return errorResponse(res, 'Slug already exists', 409);
 
+  const uploadPath = req.file ? `/uploads/products/${req.file.filename}` : null;
+  const finalImageUrl = uploadPath || (image_url && !String(image_url).startsWith('data:') ? image_url : null);
+  const parsedImages = Array.isArray(images) ? images : (typeof images === 'string' ? JSON.parse(images || '[]') : []);
+  const safeImages = parsedImages.filter((img) => typeof img === 'string' && !img.startsWith('data:'));
+
   const result = await pool.request()
     .input('sku', sku).input('name', name).input('slug', slug)
     .input('description', description || null).input('category_id', category_id || null)
     .input('price', price).input('cost_price', cost_price || null).input('sale_price', sale_price || null)
     .input('unit', unit || 'cái').input('stock_qty', stock_qty || 0).input('min_stock', min_stock || 5)
-    .input('image_url', image_url || null).input('images', images ? JSON.stringify(images) : null)
+    .input('image_url', finalImageUrl).input('images', safeImages.length ? JSON.stringify(safeImages) : null)
     .input('is_active', is_active !== false ? 1 : 0).input('is_featured', is_featured ? 1 : 0)
     .input('weight', weight || null).input('ingredients', ingredients || null)
     .input('allergens', allergens || null).input('shelf_life_days', shelf_life_days || null)
@@ -132,18 +137,6 @@ const updateProduct = async (req, res) => {
   if (!existing.recordset.length) return errorResponse(res, 'Product not found', 404);
 
   const old = existing.recordset[0];
-
-  if (sku !== old.sku) {
-    const skuCheck = await pool.request().input('sku', sku).input('id', id)
-      .query('SELECT id FROM products WHERE sku = @sku AND id != @id AND deleted_at IS NULL');
-    if (skuCheck.recordset.length) return errorResponse(res, 'SKU already exists', 409);
-  }
-
-  if (slug !== old.slug) {
-    const slugCheck = await pool.request().input('slug', slug).input('id', id)
-      .query('SELECT id FROM products WHERE slug = @slug AND id != @id AND deleted_at IS NULL');
-    if (slugCheck.recordset.length) return errorResponse(res, 'Slug already exists', 409);
-  }
   const {
     sku = old.sku, name = old.name, slug = old.slug,
     description = old.description, category_id = old.category_id,

@@ -11,6 +11,7 @@ const ctrl = require('../controllers/notificationController');
  *     responses:
  *       200:
  *         description: Danh sách thông báo
+ *
  * /notifications/read-all:
  *   patch:
  *     summary: Đánh dấu đã đọc tất cả thông báo
@@ -18,6 +19,7 @@ const ctrl = require('../controllers/notificationController');
  *     responses:
  *       200:
  *         description: Cập nhật thành công
+ *
  * /notifications/{id}/read:
  *   patch:
  *     summary: Đánh dấu đã đọc một thông báo
@@ -31,6 +33,7 @@ const ctrl = require('../controllers/notificationController');
  *     responses:
  *       200:
  *         description: Cập nhật thành công
+ *
  * /notifications/{id}:
  *   delete:
  *     summary: Xóa thông báo
@@ -44,6 +47,7 @@ const ctrl = require('../controllers/notificationController');
  *     responses:
  *       200:
  *         description: Xóa thông báo thành công
+ *
  * /notifications/broadcast:
  *   post:
  *     summary: Gửi thông báo broadcast cho nhiều người dùng

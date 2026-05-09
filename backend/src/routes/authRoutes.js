@@ -9,10 +9,7 @@ const ctrl = require('../controllers/authController');
  * tags:
  *   name: Auth
  *   description: Xác thực và phân quyền
- */
-
-/**
- * @swagger
+ *
  * /auth/register:
  *   post:
  *     summary: Đăng ký tài khoản mới
@@ -35,7 +32,7 @@ const ctrl = require('../controllers/authController');
  *                 example: nguyenvana@gmail.com
  *               phone:
  *                 type: string
- *                 example: 0901234567
+ *                 example: '0901234567'
  *               password:
  *                 type: string
  *                 minLength: 8
@@ -82,16 +79,6 @@ const ctrl = require('../controllers/authController');
  *     summary: Làm mới access token
  *     tags: [Auth]
  *     security: []
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               refreshToken:
- *                 type: string
- *                 example: your_refresh_token
  *     responses:
  *       200:
  *         description: Làm mới token thành công

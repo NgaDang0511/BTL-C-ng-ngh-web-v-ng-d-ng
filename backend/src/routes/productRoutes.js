@@ -4,6 +4,7 @@ const { validate } = require('../middleware/validate');
 const { authenticate, authorize } = require('../middleware/auth');
 const ctrl = require('../controllers/productController');
 const exportSvc = require('../services/exportService');
+const { uploadSingle } = require('../middleware/upload');
 const { getPool } = require('../config/database');
 const path = require('path');
 
@@ -266,7 +267,7 @@ const path = require('path');
  *         description: Cập nhật tồn kho thành công
  */
 
-router.get('/export/excel', authenticate, authorize('admin', 'manager'), async (req, res) => {
+router.get('/export/excel', authenticate, authorize('admin', 'manager', 'user'), async (req, res) => {
   try {
     const pool = getPool();
     const result = await pool.request().query(`
@@ -296,10 +297,10 @@ router.get('/export/csv', authenticate, authorize('admin', 'manager'), async (re
 });
 
 router.get('/', ctrl.getProducts);
-router.get('/:id/versions', authenticate, authorize('admin', 'manager'), ctrl.getProductVersions);
 router.get('/:id', ctrl.getProductById);
+router.get('/:id/versions', authenticate, authorize('admin', 'manager'), ctrl.getProductVersions);
 
-router.post('/', authenticate, authorize('admin', 'manager'),
+router.post('/', authenticate, authorize('admin', 'manager'), uploadSingle('image'),
   [
     body('sku').trim().notEmpty().withMessage('SKU is required'),
     body('name').trim().notEmpty().withMessage('Name is required'),

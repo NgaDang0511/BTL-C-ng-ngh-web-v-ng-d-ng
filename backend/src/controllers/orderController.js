@@ -5,7 +5,7 @@ const { addEmailJob } = require('../services/jobQueue');
 
 const generateOrderCode = () => {
   const now = new Date();
-  const ymd = `${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}`;
+  const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
   const rand = Math.floor(Math.random() * 9999).toString().padStart(4, '0');
   return `ORD${ymd}${rand}`;
 };
@@ -29,7 +29,6 @@ const getOrders = async (req, res) => {
   if (to_date) { where += ' AND o.created_at <= @to_date'; r.input('to_date', new Date(to_date)); }
   if (assigned_to) { where += ' AND o.assigned_to = @assigned_to'; r.input('assigned_to', parseInt(assigned_to)); }
 
-  // Non-admin/manager can only see own orders
   if (req.user.role === 'user') {
     where += ' AND o.created_by = @user_id';
     r.input('user_id', req.user.id);
@@ -109,7 +108,6 @@ const createOrder = async (req, res) => {
 
   if (!items || !items.length) return errorResponse(res, 'Order must have at least one item', 400);
 
-  // Validate & calculate items
   let subtotal = 0;
   const processedItems = [];
   for (const item of items) {
@@ -125,7 +123,6 @@ const createOrder = async (req, res) => {
     processedItems.push({ ...item, product_name: prod.name, product_sku: prod.sku, unit_price, subtotal: itemSubtotal });
   }
 
-  // Apply discount
   let discount_amount = 0;
   if (discount_code) {
     const disc = await pool.request().input('code', discount_code)
@@ -147,7 +144,6 @@ const createOrder = async (req, res) => {
   const total_amount = subtotal - discount_amount + fee;
   const order_code = generateOrderCode();
 
-  // Insert order
   const orderResult = await pool.request()
     .input('order_code', order_code)
     .input('customer_id', customer_id || null)
@@ -172,7 +168,6 @@ const createOrder = async (req, res) => {
 
   const order = orderResult.recordset[0];
 
-  // Insert order items & update stock
   for (const item of processedItems) {
     await pool.request()
       .input('order_id', order.id).input('product_id', item.product_id)
@@ -187,7 +182,6 @@ const createOrder = async (req, res) => {
       .query('UPDATE products SET stock_qty = stock_qty - @qty WHERE id = @id');
   }
 
-  // Update customer stats
   if (customer_id) {
     const loyaltyPoints = Math.floor(total_amount / 10000);
     await pool.request()
@@ -197,7 +191,6 @@ const createOrder = async (req, res) => {
       .query('UPDATE customers SET total_spent = total_spent + @amount, loyalty_points = loyalty_points + @points WHERE id = @id');
   }
 
-  // Send confirmation email
   try {
     const userResult = await pool.request().input('id', req.user.id)
       .query('SELECT email, full_name FROM users WHERE id = @id');
@@ -236,7 +229,6 @@ const updateOrderStatus = async (req, res) => {
     return errorResponse(res, `Cannot transition from ${old.status} to ${status}`, 400);
   }
 
-  // Restore stock on cancellation
   if (status === 'cancelled') {
     const items = await pool.request().input('order_id', id)
       .query('SELECT product_id, quantity FROM order_items WHERE order_id = @order_id');
@@ -250,7 +242,7 @@ const updateOrderStatus = async (req, res) => {
     .input('id', id).input('status', status)
     .input('cancelled_reason', cancelled_reason || null)
     .input('assigned_to', assigned_to || old.assigned_to)
-    .query(`UPDATE orders SET status=@status, cancelled_reason=@cancelled_reason, assigned_to=@assigned_to, updated_at=GETDATE() WHERE id=@id`);
+    .query('UPDATE orders SET status=@status, cancelled_reason=@cancelled_reason, assigned_to=@assigned_to, updated_at=GETDATE() WHERE id=@id');
 
   await logAudit({ userId: req.user.id, userEmail: req.user.email, action: 'UPDATE_STATUS', entity: 'order', entityId: id, oldData: { status: old.status }, newData: { status }, req });
   return successResponse(res, { id, status }, 'Order status updated');

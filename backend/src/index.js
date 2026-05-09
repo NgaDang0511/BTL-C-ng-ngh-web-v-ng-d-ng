@@ -25,6 +25,7 @@ const customerRoutes = require('./routes/customerRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const reportRoutes = require('./routes/reportRoutes');
 const cartRoutes = require('./routes/cartRoutes');
+const reviewRoutes = require('./routes/reviewRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -126,6 +127,7 @@ app.use(`${API}/customers`, customerRoutes);
 app.use(`${API}/notifications`, notificationRoutes);
 app.use(`${API}/reports`, reportRoutes);
 app.use(`${API}/cart`, cartRoutes);
+app.use(`${API}/reviews`, reviewRoutes);
 
 // Root
 app.get('/', (req, res) => {
@@ -145,8 +147,13 @@ app.use(errorHandler);
 // ── Start Server ────────────────────────────────────
 const startServer = async () => {
   try {
+    // Connect to database
     await connectDB();
-    connectRedis();
+    
+    // Connect to Redis (non-blocking, continues if Redis unavailable)
+    await connectRedis();
+    
+    // Initialize job queues if not in test mode
     if (process.env.NODE_ENV !== 'test') {
       initQueues();
     }
@@ -161,11 +168,28 @@ const startServer = async () => {
     const shutdown = async (signal) => {
       logger.info(`${signal} received. Shutting down gracefully...`);
       server.close(async () => {
-        const { closeDB } = require('./config/database');
-        await closeDB();
-        logger.info('Server closed');
-        process.exit(0);
+        try {
+          const { closeDB } = require('./config/database');
+          const { disconnectRedis } = require('./config/redis');
+          
+          await Promise.all([
+            closeDB(),
+            disconnectRedis()
+          ]);
+          
+          logger.info('✅ Server closed gracefully');
+          process.exit(0);
+        } catch (err) {
+          logger.error('Error during shutdown:', err);
+          process.exit(1);
+        }
       });
+
+      // Force shutdown after 10 seconds
+      setTimeout(() => {
+        logger.error('Forced shutdown after timeout');
+        process.exit(1);
+      }, 10000);
     };
 
     process.on('SIGTERM', () => shutdown('SIGTERM'));

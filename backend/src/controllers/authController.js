@@ -9,8 +9,14 @@ const { logAudit } = require('../middleware/auditLog');
 const { addEmailJob } = require('../services/jobQueue');
 const logger = require('../utils/logger');
 
-const generateTokens = (user) => {
-  const payload = { id: user.id, email: user.email, role: user.role };
+const generateTokens = (user, customer_id = null) => {
+  const payload = { 
+    id: user.id, 
+    email: user.email, 
+    role: user.role,
+    customer_id: customer_id,
+    full_name: user.full_name
+  };
   const accessToken = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '7d' });
   const refreshToken = jwt.sign(payload, process.env.JWT_REFRESH_SECRET, { expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '30d' });
   return { accessToken, refreshToken };
@@ -110,7 +116,17 @@ const login = async (req, res) => {
   await pool.request().input('id', user.id)
     .query('UPDATE users SET login_attempts = 0, locked_until = NULL, last_login = GETDATE() WHERE id = @id');
 
-  const { accessToken, refreshToken } = generateTokens(user);
+  // Lấy customer_id nếu user có liên kết với customer
+  let customer_id = null;
+  const customerResult = await pool.request()
+    .input('email', user.email)
+    .query('SELECT TOP 1 id FROM customers WHERE email = @email AND deleted_at IS NULL');
+  
+  if (customerResult.recordset.length) {
+    customer_id = customerResult.recordset[0].id;
+  }
+
+  const { accessToken, refreshToken } = generateTokens(user, customer_id);
   await pool.request().input('id', user.id).input('refresh_token', refreshToken)
     .query('UPDATE users SET refresh_token = @refresh_token WHERE id = @id');
 
@@ -118,7 +134,14 @@ const login = async (req, res) => {
 
   return successResponse(res, {
     accessToken, refreshToken,
-    user: { id: user.id, full_name: user.full_name, email: user.email, role: user.role, avatar_url: user.avatar_url },
+    user: { 
+      id: user.id, 
+      full_name: user.full_name, 
+      email: user.email, 
+      role: user.role, 
+      avatar_url: user.avatar_url,
+      customer_id: customer_id 
+    },
   }, 'Login successful');
 };
 
@@ -136,7 +159,18 @@ const refreshToken = async (req, res) => {
     if (!result.recordset.length) return errorResponse(res, 'Invalid refresh token', 401);
 
     const user = result.recordset[0];
-    const { accessToken, refreshToken: newRefreshToken } = generateTokens(user);
+
+    // Keep customer_id in refreshed tokens so cart requests still work
+    let customer_id = null;
+    const customerResult = await pool.request()
+      .input('email', user.email)
+      .query('SELECT TOP 1 id FROM customers WHERE email = @email AND deleted_at IS NULL');
+
+    if (customerResult.recordset.length) {
+      customer_id = customerResult.recordset[0].id;
+    }
+
+    const { accessToken, refreshToken: newRefreshToken } = generateTokens(user, customer_id);
     await pool.request().input('id', user.id).input('token', newRefreshToken)
       .query('UPDATE users SET refresh_token = @token WHERE id = @id');
 

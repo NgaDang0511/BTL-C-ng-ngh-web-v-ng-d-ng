@@ -13,6 +13,7 @@ const path = require('path');
  *     responses:
  *       200:
  *         description: Dữ liệu dashboard
+ *
  * /reports/revenue:
  *   get:
  *     summary: Báo cáo doanh thu
@@ -20,6 +21,7 @@ const path = require('path');
  *     responses:
  *       200:
  *         description: Báo cáo doanh thu
+ *
  * /reports/products:
  *   get:
  *     summary: Báo cáo sản phẩm
@@ -27,6 +29,7 @@ const path = require('path');
  *     responses:
  *       200:
  *         description: Báo cáo sản phẩm
+ *
  * /reports/customers:
  *   get:
  *     summary: Báo cáo khách hàng
@@ -34,6 +37,7 @@ const path = require('path');
  *     responses:
  *       200:
  *         description: Báo cáo khách hàng
+ *
  * /reports/inventory:
  *   get:
  *     summary: Báo cáo tồn kho
@@ -41,6 +45,7 @@ const path = require('path');
  *     responses:
  *       200:
  *         description: Báo cáo tồn kho
+ *
  * /reports/audit-logs:
  *   get:
  *     summary: Lấy nhật ký hoạt động
@@ -48,6 +53,7 @@ const path = require('path');
  *     responses:
  *       200:
  *         description: Danh sách audit logs
+ *
  * /reports/revenue/pdf:
  *   get:
  *     summary: Xuất báo cáo doanh thu PDF

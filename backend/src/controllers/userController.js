@@ -87,7 +87,6 @@ const updateUser = async (req, res) => {
   if (!existing.recordset.length) return errorResponse(res, 'User not found', 404);
   const old = existing.recordset[0];
 
-  // Manager cannot change admin role
   if (req.user.role === 'manager' && (old.role === 'admin' || role === 'admin')) {
     return errorResponse(res, 'Insufficient permissions', 403);
   }

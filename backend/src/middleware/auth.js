@@ -20,13 +20,23 @@ const authenticate = async (req, res, next) => {
     if (!result.recordset.length) {
       return res.status(401).json({ success: false, message: 'User not found' });
     }
-
     const user = result.recordset[0];
     if (!user.is_active) {
       return res.status(401).json({ success: false, message: 'Account is disabled' });
     }
+    let customerId = decoded.customer_id || null;
+    if (!customerId) {
+      const customerResult = await pool.request()
+        .input('email', user.email)
+        .query('SELECT TOP 1 id FROM customers WHERE email = @email AND deleted_at IS NULL');
+      customerId = customerResult.recordset[0]?.id || null;
+    }
 
-    req.user = user;
+    req.user = {
+      ...user,
+      customer_id: customerId
+    };
+
     next();
   } catch (err) {
     if (err.name === 'TokenExpiredError') {

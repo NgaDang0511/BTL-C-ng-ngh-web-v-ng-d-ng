@@ -1,219 +1,353 @@
 const { getPool } = require('../config/database');
 const { successResponse, errorResponse } = require('../utils/response');
 
-const getOrCreateCart = async (userId) => {
-  const pool = getPool();
-  const existing = await pool.request()
-    .input('user_id', userId)
-    .query('SELECT TOP 1 * FROM gio_hang WHERE tai_khoan_id = @user_id ORDER BY id DESC');
-
-  if (existing.recordset.length) {
-    return existing.recordset[0];
-  }
-
-  const created = await pool.request()
-    .input('user_id', userId)
-    .query(`
-      INSERT INTO gio_hang (tai_khoan_id)
-      OUTPUT INSERTED.*
-      VALUES (@user_id)
-    `);
-
-  return created.recordset[0];
+const tableExists = async (pool, tableName) => {
+  const result = await pool.request()
+    .input('tableName', tableName)
+    .query(`SELECT 1 AS ok FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = @tableName`);
+  return result.recordset.length > 0;
 };
 
-const mapCart = async (cartId) => {
-  const pool = getPool();
-  const cartResult = await pool.request()
-    .input('cart_id', cartId)
-    .query('SELECT * FROM gio_hang WHERE id = @cart_id');
+const columnExists = async (pool, tableName, columnName) => {
+  const result = await pool.request()
+    .input('tableName', tableName)
+    .input('columnName', columnName)
+    .query(`
+      SELECT 1 AS ok
+      FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_NAME = @tableName AND COLUMN_NAME = @columnName
+    `);
+  return result.recordset.length > 0;
+};
 
-  if (!cartResult.recordset.length) {
+const resolveCustomerId = async (pool, user) => {
+  if (user?.customer_id) return user.customer_id;
+
+  if (!(await tableExists(pool, 'customers'))) {
     return null;
   }
 
-  const itemsResult = await pool.request()
-    .input('cart_id', cartId)
-    .query(`
-      SELECT ct.id, ct.gio_hang_id, ct.san_pham_id, ct.so_luong, ct.don_gia, ct.created_at, ct.updated_at,
-             sp.ten_san_pham, sp.ma_san_pham, sp.slug, sp.hinh_anh, sp.so_luong_ton, sp.trang_thai,
-             (ct.so_luong * ct.don_gia) AS thanh_tien
-      FROM chi_tiet_gio_hang ct
-      INNER JOIN san_pham sp ON sp.id = ct.san_pham_id
-      WHERE ct.gio_hang_id = @cart_id
-      ORDER BY ct.id DESC
-    `);
+  const customerResult = await pool.request()
+    .input('email', user.email)
+    .query('SELECT TOP 1 id FROM customers WHERE email = @email');
 
-  const items = itemsResult.recordset;
-  const tong_so_luong = items.reduce((sum, item) => sum + item.so_luong, 0);
-  const tam_tinh = items.reduce((sum, item) => sum + Number(item.thanh_tien), 0);
+  if (customerResult.recordset.length) {
+    return customerResult.recordset[0].id;
+  }
 
-  return {
-    ...cartResult.recordset[0],
-    items,
-    tong_so_luong,
-    tam_tinh,
-  };
+  const hasDeletedAt = await columnExists(pool, 'customers', 'deleted_at');
+  const hasFullName = await columnExists(pool, 'customers', 'full_name');
+  const hasEmail = await columnExists(pool, 'customers', 'email');
+
+  if (!hasFullName || !hasEmail) {
+    return null;
+  }
+
+  const insertColumns = ['full_name', 'email'];
+  const insertValues = ['@full_name', '@email'];
+  const request = pool.request()
+    .input('full_name', user.full_name || user.email)
+    .input('email', user.email);
+
+  if (await columnExists(pool, 'customers', 'phone')) {
+    insertColumns.push('phone');
+    insertValues.push('@phone');
+    request.input('phone', null);
+  }
+
+  if (await columnExists(pool, 'customers', 'address')) {
+    insertColumns.push('address');
+    insertValues.push('@address');
+    request.input('address', null);
+  }
+
+  const sql = `INSERT INTO customers (${insertColumns.join(', ')}) OUTPUT INSERTED.id VALUES (${insertValues.join(', ')})`;
+  const created = await request.query(sql);
+
+  return created.recordset[0]?.id || null;
 };
 
-const getMyCart = async (req, res) => {
-  const cart = await getOrCreateCart(req.user.id);
-  const data = await mapCart(cart.id);
-  return successResponse(res, data);
+// GET /cart - Lấy giỏ hàng của khách hàng đang login
+const getCart = async (req, res) => {
+  try {
+    const pool = getPool();
+    const customerId = await resolveCustomerId(pool, req.user); // Từ token sau khi login
+
+    if (!customerId) {
+      return errorResponse(res, 'Customer not found', 404);
+    }
+
+    if (!(await tableExists(pool, 'carts')) || !(await tableExists(pool, 'cart_items'))) {
+      return errorResponse(res, 'Cart tables are missing in database', 500);
+    }
+
+    // Lấy thông tin giỏ hàng
+    const cartResult = await pool.request()
+      .input('customer_id', customerId)
+      .query(`
+        SELECT id, customer_id, created_at, updated_at 
+        FROM carts 
+        WHERE customer_id = @customer_id
+      `);
+
+    let cart = cartResult.recordset[0];
+
+    // Nếu chưa có giỏ hàng, tạo mới
+    if (!cart) {
+      const createResult = await pool.request()
+        .input('customer_id', customerId)
+        .query(`
+          INSERT INTO carts (customer_id, created_at, updated_at)
+          OUTPUT INSERTED.*
+          VALUES (@customer_id, GETDATE(), GETDATE())
+        `);
+      cart = createResult.recordset[0];
+    }
+
+    // Lấy các items trong giỏ hàng
+    const itemsResult = await pool.request()
+      .input('cart_id', cart.id)
+      .query(`
+        SELECT 
+          ci.id,
+          ci.product_id,
+          ci.quantity,
+          ci.price,
+          ci.created_at,
+          p.name as product_name,
+          p.sku,
+          p.image_url,
+          p.stock_qty,
+          p.is_active,
+          p.sale_price,
+          (ci.quantity * ci.price) as subtotal
+        FROM cart_items ci
+        INNER JOIN products p ON ci.product_id = p.id
+        WHERE ci.cart_id = @cart_id AND p.deleted_at IS NULL
+        ORDER BY ci.created_at DESC
+      `);
+
+    const items = itemsResult.recordset;
+    const total = items.reduce((sum, item) => sum + item.subtotal, 0);
+    const totalItems = items.reduce((sum, item) => sum + item.quantity, 0);
+
+    return successResponse(res, {
+      cart_id: cart.id,
+      items,
+      total,
+      total_items: totalItems
+    });
+  } catch (err) {
+    return errorResponse(res, err.message, 500);
+  }
 };
 
+// POST /cart/items - Thêm sản phẩm vào giỏ hàng
 const addToCart = async (req, res) => {
-  const { san_pham_id, so_luong } = req.body;
-  const quantity = parseInt(so_luong, 10) || 1;
-  if (quantity <= 0) {
-    return errorResponse(res, 'So luong phai lon hon 0', 400);
+  try {
+    const { product_id, quantity = 1 } = req.body;
+    const pool = getPool();
+    const customerId = await resolveCustomerId(pool, req.user);
+
+    if (!customerId) {
+      return errorResponse(res, 'Customer not found', 404);
+    }
+
+    if (!(await tableExists(pool, 'products'))) {
+      return errorResponse(res, 'Products table is missing in database', 500);
+    }
+
+    // Kiểm tra sản phẩm
+    const productResult = await pool.request()
+      .input('product_id', product_id)
+      .query(`
+        SELECT id, name, price, sale_price, stock_qty, is_active 
+        FROM products 
+        WHERE id = @product_id AND deleted_at IS NULL
+      `);
+
+    if (!productResult.recordset.length) {
+      return errorResponse(res, 'Product not found', 404);
+    }
+
+    const product = productResult.recordset[0];
+
+    if (!product.is_active) {
+      return errorResponse(res, 'Product is not available', 400);
+    }
+
+    if (product.stock_qty < quantity) {
+      return errorResponse(res, `Only ${product.stock_qty} items available`, 400);
+    }
+
+    // Lấy hoặc tạo giỏ hàng
+    let cartResult = await pool.request()
+      .input('customer_id', customerId)
+      .query('SELECT id FROM carts WHERE customer_id = @customer_id');
+
+    let cartId;
+    if (!cartResult.recordset.length) {
+      const createResult = await pool.request()
+        .input('customer_id', customerId)
+        .query(`
+          INSERT INTO carts (customer_id, created_at, updated_at)
+          OUTPUT INSERTED.id
+          VALUES (@customer_id, GETDATE(), GETDATE())
+        `);
+      cartId = createResult.recordset[0].id;
+    } else {
+      cartId = cartResult.recordset[0].id;
+    }
+
+    // Kiểm tra xem sản phẩm đã có trong giỏ chưa
+    const existingItem = await pool.request()
+      .input('cart_id', cartId)
+      .input('product_id', product_id)
+      .query('SELECT id, quantity FROM cart_items WHERE cart_id = @cart_id AND product_id = @product_id');
+
+    const price = product.sale_price || product.price;
+
+    if (existingItem.recordset.length) {
+      // Cập nhật số lượng
+      const newQuantity = existingItem.recordset[0].quantity + quantity;
+      
+      if (product.stock_qty < newQuantity) {
+        return errorResponse(res, `Only ${product.stock_qty} items available`, 400);
+      }
+
+      await pool.request()
+        .input('id', existingItem.recordset[0].id)
+        .input('quantity', newQuantity)
+        .input('price', price)
+        .query('UPDATE cart_items SET quantity = @quantity, price = @price WHERE id = @id');
+
+      return successResponse(res, { message: 'Cart updated successfully' }, 200);
+    } else {
+      // Thêm mới
+      await pool.request()
+        .input('cart_id', cartId)
+        .input('product_id', product_id)
+        .input('quantity', quantity)
+        .input('price', price)
+        .query(`
+          INSERT INTO cart_items (cart_id, product_id, quantity, price, created_at)
+          VALUES (@cart_id, @product_id, @quantity, @price, GETDATE())
+        `);
+
+      return successResponse(res, { message: 'Product added to cart successfully' }, 201);
+    }
+  } catch (err) {
+    return errorResponse(res, err.message, 500);
   }
+};
 
-  const pool = getPool();
-  const productResult = await pool.request()
-    .input('product_id', san_pham_id)
-    .query(`
-      SELECT id, ten_san_pham, gia, gia_khuyen_mai, so_luong_ton, trang_thai
-      FROM san_pham
-      WHERE id = @product_id
-    `);
+// PUT /cart/items/:id - Cập nhật số lượng sản phẩm trong giỏ
+const updateCartItem = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { quantity } = req.body;
+    const pool = getPool();
+    const customerId = await resolveCustomerId(pool, req.user);
 
-  if (!productResult.recordset.length) {
-    return errorResponse(res, 'San pham khong ton tai', 404);
+    if (quantity < 1) {
+      return errorResponse(res, 'Quantity must be at least 1', 400);
+    }
+
+    // Kiểm tra item có thuộc giỏ hàng của customer không
+    const itemResult = await pool.request()
+      .input('id', parseInt(id))
+      .input('customer_id', customerId)
+      .query(`
+        SELECT ci.id, ci.product_id, p.stock_qty, p.price, p.sale_price
+        FROM cart_items ci
+        INNER JOIN carts c ON ci.cart_id = c.id
+        INNER JOIN products p ON ci.product_id = p.id
+        WHERE ci.id = @id AND c.customer_id = @customer_id AND p.deleted_at IS NULL
+      `);
+
+    if (!itemResult.recordset.length) {
+      return errorResponse(res, 'Cart item not found', 404);
+    }
+
+    const item = itemResult.recordset[0];
+
+    if (item.stock_qty < quantity) {
+      return errorResponse(res, `Only ${item.stock_qty} items available`, 400);
+    }
+
+    const price = item.sale_price || item.price;
+
+    await pool.request()
+      .input('id', parseInt(id))
+      .input('quantity', quantity)
+      .input('price', price)
+      .query('UPDATE cart_items SET quantity = @quantity, price = @price WHERE id = @id');
+
+    return successResponse(res, { message: 'Cart item updated successfully' });
+  } catch (err) {
+    return errorResponse(res, err.message, 500);
   }
+};
 
-  const product = productResult.recordset[0];
-  if (!product.trang_thai) {
-    return errorResponse(res, 'San pham dang tam ngung kinh doanh', 400);
-  }
-  if (product.so_luong_ton < quantity) {
-    return errorResponse(res, 'So luong ton kho khong du', 400);
-  }
+// DELETE /cart/items/:id - Xóa sản phẩm khỏi giỏ hàng
+const removeFromCart = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const pool = getPool();
+    const customerId = await resolveCustomerId(pool, req.user);
 
-  const cart = await getOrCreateCart(req.user.id);
-  const existingItem = await pool.request()
-    .input('cart_id', cart.id)
-    .input('product_id', san_pham_id)
-    .query('SELECT TOP 1 * FROM chi_tiet_gio_hang WHERE gio_hang_id = @cart_id AND san_pham_id = @product_id');
+    // Kiểm tra item có thuộc giỏ hàng của customer không
+    const itemResult = await pool.request()
+      .input('id', parseInt(id))
+      .input('customer_id', customerId)
+      .query(`
+        SELECT ci.id
+        FROM cart_items ci
+        INNER JOIN carts c ON ci.cart_id = c.id
+        WHERE ci.id = @id AND c.customer_id = @customer_id
+      `);
 
-  const unitPrice = Number(product.gia_khuyen_mai || product.gia);
-
-  if (existingItem.recordset.length) {
-    const oldItem = existingItem.recordset[0];
-    const newQuantity = oldItem.so_luong + quantity;
-    if (product.so_luong_ton < newQuantity) {
-      return errorResponse(res, 'Tong so luong vuot qua ton kho hien tai', 400);
+    if (!itemResult.recordset.length) {
+      return errorResponse(res, 'Cart item not found', 404);
     }
 
     await pool.request()
-      .input('id', oldItem.id)
-      .input('so_luong', newQuantity)
-      .input('don_gia', unitPrice)
-      .query(`
-        UPDATE chi_tiet_gio_hang
-        SET so_luong = @so_luong, don_gia = @don_gia, updated_at = GETDATE()
-        WHERE id = @id
-      `);
-  } else {
-    await pool.request()
-      .input('cart_id', cart.id)
-      .input('product_id', san_pham_id)
-      .input('so_luong', quantity)
-      .input('don_gia', unitPrice)
-      .query(`
-        INSERT INTO chi_tiet_gio_hang (gio_hang_id, san_pham_id, so_luong, don_gia)
-        VALUES (@cart_id, @product_id, @so_luong, @don_gia)
-      `);
+      .input('id', parseInt(id))
+      .query('DELETE FROM cart_items WHERE id = @id');
+
+    return successResponse(res, { message: 'Item removed from cart successfully' });
+  } catch (err) {
+    return errorResponse(res, err.message, 500);
   }
-
-  await pool.request()
-    .input('cart_id', cart.id)
-    .query('UPDATE gio_hang SET updated_at = GETDATE() WHERE id = @cart_id');
-
-  const data = await mapCart(cart.id);
-  return successResponse(res, data, 'Them vao gio hang thanh cong', 201);
 };
 
-const updateCartItem = async (req, res) => {
-  const itemId = parseInt(req.params.itemId, 10);
-  const quantity = parseInt(req.body.so_luong, 10);
-  if (!quantity || quantity <= 0) {
-    return errorResponse(res, 'So luong phai lon hon 0', 400);
-  }
-
-  const pool = getPool();
-  const itemResult = await pool.request()
-    .input('item_id', itemId)
-    .input('user_id', req.user.id)
-    .query(`
-      SELECT TOP 1 ct.*, gh.id AS cart_id, sp.so_luong_ton
-      FROM chi_tiet_gio_hang ct
-      INNER JOIN gio_hang gh ON gh.id = ct.gio_hang_id
-      INNER JOIN san_pham sp ON sp.id = ct.san_pham_id
-      WHERE ct.id = @item_id AND gh.tai_khoan_id = @user_id
-    `);
-
-  if (!itemResult.recordset.length) {
-    return errorResponse(res, 'Khong tim thay san pham trong gio hang', 404);
-  }
-
-  const item = itemResult.recordset[0];
-  if (item.so_luong_ton < quantity) {
-    return errorResponse(res, 'So luong ton kho khong du', 400);
-  }
-
-  await pool.request()
-    .input('item_id', itemId)
-    .input('so_luong', quantity)
-    .query('UPDATE chi_tiet_gio_hang SET so_luong = @so_luong, updated_at = GETDATE() WHERE id = @item_id');
-
-  await pool.request()
-    .input('cart_id', item.cart_id)
-    .query('UPDATE gio_hang SET updated_at = GETDATE() WHERE id = @cart_id');
-
-  const data = await mapCart(item.cart_id);
-  return successResponse(res, data, 'Cap nhat gio hang thanh cong');
-};
-
-const removeCartItem = async (req, res) => {
-  const itemId = parseInt(req.params.itemId, 10);
-  const pool = getPool();
-  const itemResult = await pool.request()
-    .input('item_id', itemId)
-    .input('user_id', req.user.id)
-    .query(`
-      SELECT TOP 1 ct.id, gh.id AS cart_id
-      FROM chi_tiet_gio_hang ct
-      INNER JOIN gio_hang gh ON gh.id = ct.gio_hang_id
-      WHERE ct.id = @item_id AND gh.tai_khoan_id = @user_id
-    `);
-
-  if (!itemResult.recordset.length) {
-    return errorResponse(res, 'Khong tim thay san pham trong gio hang', 404);
-  }
-
-  const item = itemResult.recordset[0];
-  await pool.request().input('item_id', itemId).query('DELETE FROM chi_tiet_gio_hang WHERE id = @item_id');
-  await pool.request().input('cart_id', item.cart_id).query('UPDATE gio_hang SET updated_at = GETDATE() WHERE id = @cart_id');
-
-  const data = await mapCart(item.cart_id);
-  return successResponse(res, data, 'Xoa san pham khoi gio hang thanh cong');
-};
-
+// DELETE /cart - Xóa toàn bộ giỏ hàng
 const clearCart = async (req, res) => {
-  const cart = await getOrCreateCart(req.user.id);
-  const pool = getPool();
-  await pool.request().input('cart_id', cart.id).query('DELETE FROM chi_tiet_gio_hang WHERE gio_hang_id = @cart_id');
-  await pool.request().input('cart_id', cart.id).query('UPDATE gio_hang SET updated_at = GETDATE() WHERE id = @cart_id');
+  try {
+    const pool = getPool();
+    const customerId = await resolveCustomerId(pool, req.user);
 
-  const data = await mapCart(cart.id);
-  return successResponse(res, data, 'Da xoa toan bo gio hang');
+    const cartResult = await pool.request()
+      .input('customer_id', customerId)
+      .query('SELECT id FROM carts WHERE customer_id = @customer_id');
+
+    if (cartResult.recordset.length) {
+      const cartId = cartResult.recordset[0].id;
+      await pool.request()
+        .input('cart_id', cartId)
+        .query('DELETE FROM cart_items WHERE cart_id = @cart_id');
+    }
+
+    return successResponse(res, { message: 'Cart cleared successfully' });
+  } catch (err) {
+    return errorResponse(res, err.message, 500);
+  }
 };
 
 module.exports = {
-  getMyCart,
+  getCart,
   addToCart,
   updateCartItem,
-  removeCartItem,
-  clearCart,
+  removeFromCart,
+  clearCart
 };
